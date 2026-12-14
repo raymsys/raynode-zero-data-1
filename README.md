@@ -30,45 +30,12 @@
 - **정식 설치 후** · `main`의 데이터 목록을 정식 설치 시점부터 분리 · 과거 커밋 보존
 - **전환일** · 시험 자료와 정식 자료의 날짜가 같을 경우 별도 파일로 구분
 
-## 파형 복원
+## 디코딩
 
-- **다운로드** · ZIP 파일 선택 후 다운로드 또는 Git LFS 사용
-- **구조** · gzip 해제 → `RVB1` → 메타데이터 길이(uint32 LE) → UTF-8 JSON `[record, shapes]` → Float64 LE 파형
-- **순서** · `capture/displacementMm` → `capture/wrappedPhaseRad` → `capture/phaseContinuity/phaseRad`
-- **배열** · shapes에 존재하는 경로만 깊이 우선 순회 · 각 0은 표본 1개 · `0x7ff8000000000000`은 null
-- **아래 예제** · Python 3 표준 라이브러리 사용 · `python3 read.py 파일명.zip`
+- [데이터 디코딩 규칙](DECODING.md) · RVB1 바이트 구조, 시간축, 파형 단위, 결측값
+- [Python 예제](example.py) · 외부 패키지 없이 ZIP과 단일 기록 읽기 · 채널 1 CSV 저장
+- **실행 결과** · 초기 기동 시험 6구간 · 30,060표본
 
-```python
-import gzip, json, struct, sys, zipfile
-
-def restore(member):
-    raw = gzip.decompress(member)
-    if raw[:4] != b"RVB1":
-        raise ValueError("RVB1")
-    offset = 8 + struct.unpack_from("<I", raw, 4)[0]
-    record, shapes = json.loads(raw[8:offset])
-    def read(shape):
-        nonlocal offset
-        if isinstance(shape, list):
-            return [read(s) for s in shape]
-        word, = struct.unpack_from("<Q", raw, offset)
-        offset += 8
-        return None if word == 0x7ff8000000000000 else struct.unpack_from("<d", raw, offset-8)[0]
-    for key in ("capture/displacementMm", "capture/wrappedPhaseRad", "capture/phaseContinuity/phaseRad"):
-        if key in shapes:
-            *fields, last = key.split("/")
-            parent = record
-            for field in fields:
-                parent = parent[field]
-            parent[last] = read(shapes[key])
-    if offset != len(raw):
-        raise ValueError("invalid length")
-    return record
-
-with zipfile.ZipFile(sys.argv[1]) as archive:
-    for name in archive.namelist():
-        r = restore(archive.read(name))
-        c = r.get("capture") or {}
-        ch1 = (c.get("displacementMm") or [[]])[0]
-        print(r["created_at"], r["status"], c.get("measuredSampleRateHz"), len(ch1))
+```bash
+python3 example.py data/2026/12/RAYNODE-ZERO-1_2026-12-14_commissioning.zip --csv ch1.csv
 ```
